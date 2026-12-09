@@ -380,7 +380,7 @@ fn clone_repo(url: &str, dest: &Path) -> Result<()> {
         bail!(
             "cloning {url} into {} failed: {}{hint}",
             dest.display(),
-            stderr.trim()
+            crate::vcs::explain_long_paths(stderr.trim())
         );
     }
     Ok(())
