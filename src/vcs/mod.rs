@@ -121,6 +121,32 @@ pub(crate) fn parse_commit_records(raw: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `stderr` with git's per-file "Filename too long" errors, of which a deep repo produces
+/// thousands on Windows, folded into a count and a fix. Unchanged elsewhere.
+pub(crate) fn explain_long_paths(stderr: &str) -> String {
+    if !cfg!(windows) {
+        return stderr.to_string();
+    }
+    let (long, other): (Vec<&str>, Vec<&str>) = stderr
+        .lines()
+        .partition(|line| line.contains("Filename too long"));
+    let Some(first) = long.first() else {
+        return stderr.to_string();
+    };
+    let first = first.split(": Filename too long").next().unwrap_or(first);
+    let first = first
+        .strip_prefix("error: unable to create file ")
+        .unwrap_or(first);
+    let mut lines = vec![format!(
+        "Paths too long for Windows ({}), first: {first}. Set `data_dir` in config.toml \
+         to a short directory such as `C:/rq`. (`git config --global core.longpaths true` also \
+         gets git past this, but other programs may still be unable to open those files.)",
+        long.len()
+    )];
+    lines.extend(other.iter().map(|line| line.to_string()));
+    lines.join("\n")
+}
+
 /// Render a child process's captured output as plain text. Progress spinners (like moz-phab's)
 /// redraw in place with `\r`, `\b` and ANSI escapes, which is just garbage once captured: apply
 /// the overwrites, drop escape sequences and other control characters.

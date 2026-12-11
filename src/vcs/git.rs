@@ -43,7 +43,7 @@ impl GitVcs {
                 "`git {}` in {} failed: {}",
                 args.join(" "),
                 dir.display(),
-                String::from_utf8_lossy(&output.stderr).trim(),
+                crate::vcs::explain_long_paths(String::from_utf8_lossy(&output.stderr).trim()),
             );
         }
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
@@ -165,8 +165,8 @@ impl GitVcs {
                 "`{program} {}` in {} failed: {}\n{}",
                 args.join(" "),
                 ws.display(),
-                crate::vcs::clean_output(&output.stderr),
-                crate::vcs::clean_output(&output.stdout),
+                crate::vcs::explain_long_paths(&crate::vcs::clean_output(&output.stderr)),
+                crate::vcs::explain_long_paths(&crate::vcs::clean_output(&output.stdout)),
             );
         }
         Ok(())
@@ -524,6 +524,53 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn too_long_paths_explain_the_fix() {
+        let f = fixture();
+        git(&f.canon, &["config", "core.longpaths", "false"]);
+        let long = format!("{}/{}.txt", "d".repeat(100), "f".repeat(150));
+        let blob = String::from_utf8(
+            Command::new("git")
+                .current_dir(&f.canon)
+                .args(["hash-object", "-w", "--stdin"])
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap()
+                .stdout,
+        )
+        .unwrap();
+        let cacheinfo = format!("100644,{},{long}", blob.trim());
+        git(
+            &f.canon,
+            &["update-index", "--add", "--cacheinfo", &cacheinfo],
+        );
+        git(&f.canon, &["commit", "-q", "-m", "long"]);
+        let checkout = Checkout::Patches {
+            base: Some(rev_parse(&f.canon, "HEAD")),
+            patches: vec![],
+        };
+
+        let err = GitVcs
+            .add_workspace(
+                &f.canon,
+                &f._tmp.path().join("ws"),
+                &checkout,
+                "moz/D1",
+                "1",
+            )
+            .unwrap_err();
+
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains(&format!(
+                "Paths too long for Windows (1), first: {long}. Set `data_dir`"
+            )),
+            "{msg}"
+        );
+        assert!(!msg.contains("Filename too long"), "{msg}");
+    }
+
     #[test]
     fn add_workspace_from_patch_stack() {
         let f = fixture();
@@ -769,10 +816,15 @@ mod tests {
             .unwrap();
 
         let residue = vcs.residue(&f.canon).unwrap();
-        assert_eq!(residue.workspaces, vec![ws.canonicalize().unwrap()]);
+        let workspaces: Vec<_> = residue
+            .workspaces
+            .iter()
+            .map(|p| p.canonicalize().unwrap())
+            .collect();
+        assert_eq!(workspaces, vec![ws.canonicalize().unwrap()]);
         assert_eq!(residue.pins.into_iter().collect::<Vec<_>>(), vec!["moz/D8"]);
         assert_eq!(
-            vcs.canonical_repo(&ws).unwrap(),
+            vcs.canonical_repo(&ws).unwrap().canonicalize().unwrap(),
             f.canon.canonicalize().unwrap()
         );
     }
